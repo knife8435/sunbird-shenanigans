@@ -1,5 +1,5 @@
 // @description Equicord PolishWording for Phoenix: fixes apostrophes, capitalization and punctuation in messages you send
-// @version 1.2.0
+// @version 1.2.2
 // @author alex
 // @permissions messages
 
@@ -31,6 +31,12 @@ const settings = phoenix.settings.define({
     type: "text",
     title: "No period after",
     description: "Words or phrases that never get a period after them, at the end of a line (comma separated, e.g. lol, lmao, ok, for real)",
+    default: "",
+  },
+  commandPrefixes: {
+    type: "text",
+    title: "Command prefixes",
+    description: "Lines starting with these never get a period (comma separated, e.g. pls, owo, k!, m!)",
     default: "",
   },
 });
@@ -123,9 +129,38 @@ function noPeriodRegex() {
   return words.length ? new RegExp(`(?:^|[^\\w'])(?:${words.join("|")})$`, "i") : null;
 }
 
+// Lines starting with a configured command prefix. Prefixes ending in a letter or digit
+// (pls, owo) must be followed by a space or the end of the line, so "pls" doesn't match "please".
+function commandPrefixRegex() {
+  const prefixes = (settings.commandPrefixes || "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => escapeRegex(p) + (/[A-Za-z0-9]$/.test(p) ? "(?=\\s|$)" : ""));
+  return prefixes.length ? new RegExp(`^\\s*(?:${prefixes.join("|")})`, "i") : null;
+}
+
+// Lines starting with a unicode symbol/punctuation (commands etc.) or a kaomoji never get a period.
+const symbolStartRe = /^\s*[\p{S}\p{P}]/u;
+const symbolCharRe = /[\p{S}\p{P}\p{M}]/gu;
+const asciiKaomojiRe = /^(?:[xX][dD]+|[uUoO][wW][uUoO]|[:;=][-']?[3dDpPoO)(\/\\|]|>[_.w]<|[Tt][_.][Tt]|[oO][_.][oO]|\^[_.\-w]*\^|;[-_];)$/;
+
+function isKaomoji(line) {
+  const token = line.trim().split(/\s+/)[0] || "";
+  if (!token) return false;
+  if (asciiKaomojiRe.test(token)) return true;
+  if (token.length < 3 || /[A-Za-z0-9]/.test(token)) return false;
+  const symbols = token.match(symbolCharRe);
+  return !!symbols && symbols.length >= 2;
+}
+
+const skipsPeriod = (line, prefixRe) =>
+  symbolStartRe.test(line) || isKaomoji(line) || (prefixRe ? prefixRe.test(line) : false);
+
 function addPeriods(text) {
   if (!text) return "";
   const skip = noPeriodRegex();
+  const prefixRe = commandPrefixRegex();
   const lines = text.split("\n");
   const out = [];
   for (let i = 0; i < lines.length; i++) {
@@ -136,7 +171,8 @@ function addPeriods(text) {
     }
     const endsWithUrl = /https?:\/\/\S+$|www\.\S+$/.test(stripped);
     const skipped = skip?.test(stripped);
-    out.push(/[A-Za-z0-9]$/.test(stripped) && !endsWithUrl && !skipped ? stripped + "." : stripped);
+    const skipLine = skipsPeriod(stripped, prefixRe);
+    out.push(/[A-Za-z0-9]$/.test(stripped) && !endsWithUrl && !skipped && !skipLine ? stripped + "." : stripped);
   }
   return out.join("\n");
 }
